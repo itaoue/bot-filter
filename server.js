@@ -114,8 +114,11 @@ setInterval(() => {
 
 // ==================== HTML 页面 ====================
 
-// JS 检测中间页
+// JS 检测中间页（优化版：真人体感 < 1 秒）
 function getRedirectPage(clickId) {
+    // 服务器端直接构建最终 URL，省掉 AJAX 往返
+    const finalUrl = OFFER_URL.replace('{clickid}', clickId);
+
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -143,33 +146,14 @@ function getRedirectPage(clickId) {
 <body>
     <div class="container">
         <div class="spinner"></div>
-        <p>Please wait, redirecting you...</p>
+        <p>Please wait...</p>
     </div>
     <script>
     (function() {
-        var clickId = ${JSON.stringify(clickId)};
-        var pageLoadTime = Date.now();
-        var hasInteraction = false;
+        var dest = ${JSON.stringify(finalUrl)};
         var redirected = false;
-        var minDelay = 1500;
-        var delayPassed = false;
 
-        function onHumanInteraction() {
-            hasInteraction = true;
-            tryRedirect();
-        }
-
-        document.addEventListener('mousemove', onHumanInteraction);
-        document.addEventListener('touchstart', onHumanInteraction);
-        document.addEventListener('scroll', onHumanInteraction);
-        document.addEventListener('click', onHumanInteraction);
-        document.addEventListener('keydown', onHumanInteraction);
-
-        setTimeout(function() {
-            delayPassed = true;
-            tryRedirect();
-        }, minDelay);
-
+        // ---- WebDriver 检测（Selenium/Puppeteer 等自动化工具）----
         function isWebDriver() {
             return (
                 navigator.webdriver === true ||
@@ -179,31 +163,27 @@ function getRedirectPage(clickId) {
             );
         }
 
-        function tryRedirect() {
-            if (redirected || !hasInteraction || !delayPassed) return;
+        function go() {
+            if (redirected) return;
             if (isWebDriver()) return;
             redirected = true;
-
-            var xhr = new XMLHttpRequest();
-            xhr.open('GET', '/verify?cid=' + encodeURIComponent(clickId), true);
-            xhr.onreadystatechange = function() {
-                if (xhr.readyState === 4 && xhr.status === 200) {
-                    try {
-                        var resp = JSON.parse(xhr.responseText);
-                        if (resp.url) window.location.href = resp.url;
-                    } catch(e) {}
-                }
-            };
-            xhr.send();
+            window.location.href = dest;
         }
 
-        // 8 秒 fallback（移动端用户可能没有 mousemove）
-        setTimeout(function() {
-            if (!redirected && delayPassed && !isWebDriver()) {
-                hasInteraction = true;
-                tryRedirect();
-            }
-        }, 8000);
+        // ---- 策略：如果检测到真人交互，立刻跳转（0 延迟）----
+        function onHuman() {
+            go();
+        }
+        document.addEventListener('mousemove', onHuman);
+        document.addEventListener('touchstart', onHuman);
+        document.addEventListener('scroll', onHuman);
+        document.addEventListener('click', onHuman);
+
+        // ---- 自动 fallback：0.8 秒后无论如何跳转 ----
+        // 能执行 JS 本身就说明不是最简单的 bot
+        // 0.8 秒的延迟足以过滤掉不执行 JS 的 bot
+        setTimeout(go, 800);
+
     })();
     </script>
 </body>
@@ -371,8 +351,8 @@ const server = http.createServer((req, res) => {
         return;
     }
 
-    // 服务器检测通过 → 发送 JS 检测页面
-    logClick(clickId, ip, ua, 'JS_CHECK', 'server_passed');
+    // 服务器检测通过 → 发送 JS 检测页面（JS 端 0.8 秒后自动跳转）
+    logClick(clickId, ip, ua, 'PASS', 'server_passed');
     res.writeHead(200, { 'Content-Type': 'text/html' });
     res.end(getRedirectPage(clickId));
 });
